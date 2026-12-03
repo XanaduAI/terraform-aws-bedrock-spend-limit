@@ -75,6 +75,23 @@ variable "limits" {
   default     = {}
 }
 
+variable "overrides" {
+  description = "Recurring personal budgets in USD per configured period, keyed by the user's SSO email address without a user: prefix. These replace limits and defaults, including for an already-blocked user. With period = month, each is a total monthly allowance that renews until changed or removed from code. Terraform owns the entire overrides parameter."
+  type        = map(number)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for email in keys(var.overrides) : can(regex("^[^\\s@:]+@[^\\s@:]+\\.[^\\s@:]+$", email))])
+    error_message = "Each override key must be the user's SSO email address, without a user: prefix."
+  }
+
+  validation {
+    condition     = alltrue([for limit in values(var.overrides) : try(limit > 0, false)])
+    error_message = "Each override budget must be greater than 0."
+  }
+}
+
 variable "warn_at" {
   description = "Fractions of the limit that send a warning, once per period."
   type        = list(number)

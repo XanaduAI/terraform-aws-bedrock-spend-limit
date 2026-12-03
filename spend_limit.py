@@ -12,6 +12,8 @@ Runs inside SSM Automation (aws:executeScript) on a schedule. Each run:
    exclude), and a run with nothing to say sends nothing to either.
 4. Blocks each principal over its limit with a deny statement in one managed policy,
    each deny ending by itself through aws:CurrentTime even if this script stops.
+   An active override removes an existing block when the counted spend is below
+   its limit, keeping that spend so the principal is blocked at the new limit.
    With enforcement = warn there are no deny statements: any still in the policy are
    removed, and a principal at its limit gets one notice per period instead.
 
@@ -189,10 +191,15 @@ def price(row, prices):
     return usd
 
 
+def active_override(override, now):
+    """Terraform budgets recur each period; older overrides may have an expiry."""
+    return bool(override) and ("until" not in override or parse(override["until"]) > now)
+
+
 def limit_for(principal, limits, overrides, defaults, now):
-    """The limit in USD: an unexpired override, else a per-principal limit, else the default."""
+    """The limit in USD: an active override, else a per-principal limit, else the default."""
     o = overrides.get(principal["key"])
-    if o and parse(o["until"]) > now:
+    if active_override(o, now):
         return float(o["limit_usd"])
     if principal["key"] in limits:
         return float(limits[principal["key"]])
@@ -313,12 +320,23 @@ def handler(events, context):
                     who[key] = p
                     spend[key] = spend.get(key, 0.0) + price(row, prices)
 
-    # Warnings and, in block mode, new blocks. In warn mode a principal at its limit
-    # gets one notice per period and nothing else.
+    # Reconcile live overrides, then warn or block at the effective limit. In warn
+    # mode a principal at its limit gets one notice per period and nothing else.
     for key, spent in sorted(spend.items()):
         p = who[key]
         limit = limit_for(p, limits, overrides, defaults, now)
         entry = pstate.setdefault(key, {"warned": [], "sid": None})
+        override = overrides.get(key)
+        if (
+            entry.get("sid") in blocks
+            and active_override(override, now)
+            and spent < limit
+        ):
+            del blocks[entry["sid"]]
+            # Unlike an expired cooldown, this keeps the original counting window.
+            # Clear the limit notice too, so reaching the new cap can block again.
+            entry.update({"sid": None, "warned": []})
+            notes.append((key, f"unblocked {key}: spent {usd(spent)}, override limit {usd(limit)}"))
         for frac in warn_at:
             if spent >= frac * limit and frac not in entry["warned"] and spent < limit:
                 entry["warned"].append(frac)
