@@ -60,12 +60,28 @@ Workloads are keyed by role because their session names change with every pod an
 
 `limits` and overrides stay daily amounts. A period of `month` with a plain limit is the other choice: one monthly total, which a person can spend in a day.
 
-**Raising a limit in an emergency** needs no apply. Write the overrides parameter, and the next run reads it:
+**Recurring personal budgets in code.** Set `overrides` to a map of SSO email addresses and total budgets in USD. Use the email exactly as it appears in the user's Identity Center session; the module adds the internal `user:` prefix. With `period = "month"`, each amount is a monthly allowance that renews every calendar month until changed or removed from code:
 
-```sh
-aws ssm put-parameter --overwrite --name /bedrock-spend-limit/overrides \
-  --value '{"role:app-api": {"limit_usd": 500, "until": "2026-10-15T00:00:00Z"}}'
+```hcl
+locals {
+  bedrock_overrides = {
+    "alice@example.com" = 3000
+    "bob@example.com"   = 2500
+  }
+}
+
+# In the module block:
+period    = "month"
+overrides = local.bedrock_overrides
 ```
+
+Add another map entry to give another person their own budget; keep existing entries to retain their budgets. Apply Terraform to publish the whole map to the SSM overrides parameter. Terraform manages its value, including additions, changes and removals, and replaces manual edits on the next apply. The checker reads it on its next scheduled run; start the automation named by `document_name` to check immediately.
+
+Each amount replaces the total allowance for the configured period; it is not extra credit added to the default. If Alice has already spent $2,200, applying a $3,000 override removes her existing block on the next run and leaves $800 before she reaches the cap. Previous usage stays counted, and everyone else's blocks stay in place. An override at or below her counted spend does not unblock her.
+
+When the new cap is reached, she is blocked again until the period ends. At the next UTC month boundary her usage resets and the same $3,000 budget applies without another Terraform apply. Removing her map entry and applying restores her `limits` entry or the default; the next check blocks her if her counted spend reaches that allowance. For day or week periods, overrides renew each day or week instead. `limits` still supports `user:`, `role:` and `iam-user:` keys for other principal types or SSO usernames that are not email addresses.
+
+See [examples/monthly-overrides](examples/monthly-overrides/main.tf) for a complete module configuration using a local map.
 
 **Email that nobody has to confirm.** `alert_emails` subscribes each address to the SNS topic, and SNS sends nothing to an address until it confirms that one subscription. For people outside the team, such as a customer's managers, `email` sends the same notices through SES from the automation's Region, to addresses that confirm nothing. The sender needs an SES identity (the address or its domain) that can send to them, and the automation may send only from that address. `exclude` leaves a principal's notes and spend out of these emails, for example a test user; a notice with nothing else in it is not sent. `include` works the other way: only the principals it lists go into these emails, so a principal added later, such as your own staff testing on the customer's role, stays out until you list it. The SNS topic still gets everything:
 

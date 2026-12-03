@@ -14,7 +14,7 @@ output "topic_arn" {
 }
 
 output "overrides_parameter" {
-  description = "SSM parameter that holds temporary limits. Edit it by hand; the next run reads it."
+  description = "SSM parameter that holds Terraform-managed budget overrides. Set them with the overrides input; the next run reads them."
   value       = aws_ssm_parameter.overrides.name
 }
 

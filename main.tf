@@ -66,7 +66,7 @@ resource "aws_iam_role_policy_attachment" "blocks" {
 }
 
 # -----------------------------------------------------------------------------
-# Parameters: run state (the script owns it) and emergency overrides (people own it)
+# Parameters: run state (the script owns it) and overrides (Terraform owns them)
 # -----------------------------------------------------------------------------
 resource "aws_ssm_parameter" "state" {
   name        = "/${var.name}/state"
@@ -83,14 +83,16 @@ resource "aws_ssm_parameter" "state" {
 
 resource "aws_ssm_parameter" "overrides" {
   name        = "/${var.name}/overrides"
-  description = "Temporary limits: {\"role:name\": {\"limit_usd\": 500, \"until\": \"2026-01-01T00:00:00Z\"}}. Edit by hand; read on every run."
+  description = "Per-principal budget overrides managed by Terraform. Read by the automation on every run."
   type        = "String"
   tier        = "Intelligent-Tiering"
-  value       = "{}"
-  tags        = var.tags
+  value = jsonencode({
+    for email, limit in var.overrides : "user:${email}" => { limit_usd = limit }
+  })
+  tags = var.tags
 
   lifecycle {
-    ignore_changes = [value, tier]
+    ignore_changes = [tier]
   }
 }
 
@@ -162,10 +164,16 @@ resource "aws_iam_role_policy" "automation" {
         Resource = aws_iam_policy.blocks.arn
       },
       {
-        Sid      = "Parameters"
+        Sid      = "ReadParameters"
         Effect   = "Allow"
-        Action   = ["ssm:GetParameter", "ssm:PutParameter"]
+        Action   = ["ssm:GetParameter"]
         Resource = [aws_ssm_parameter.state.arn, aws_ssm_parameter.overrides.arn]
+      },
+      {
+        Sid      = "WriteState"
+        Effect   = "Allow"
+        Action   = ["ssm:PutParameter"]
+        Resource = aws_ssm_parameter.state.arn
       },
       {
         Sid      = "Notify"
